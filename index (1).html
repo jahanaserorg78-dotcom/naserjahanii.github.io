@@ -1,0 +1,1014 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>فانتزی لیگ برتر ایران</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React and ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <!-- Babel for JSX support in browser -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- سایر کتابخانه‌ها -->
+  <script src="https://unpkg.com/framer-motion/dist/framer-motion.umd.js"></script>
+  <script src="https://unpkg.com/recharts/umd/Recharts.min.js"></script>
+</head>
+<body class="bg-gray-900 text-white p-4">
+  <div id="root"></div>
+
+  <script type="text/babel">
+import React, { useEffect, useMemo, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Users,
+  Plus,
+  Trash2,
+  Save,
+  Upload,
+  Filter,
+  Trophy,
+  Coins,
+  Wallet,
+  BarChart3,
+  HelpCircle,
+  CheckCircle2,
+  XCircle,
+  Football,
+  Layers,
+  UserPlus,
+  Settings,
+  LogIn,
+  LogOut,
+} from "lucide-react";
+import {
+  LineChart,
+  Line,
+  ResponsiveContainer,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+} from "recharts";
+
+// =========================
+// Fantasy Football (IRPL) – Single-file MVP
+// =========================
+// Notes:
+// - Pure client-side React app with TailwindCSS classes.
+// - Persisting basic state to localStorage (squad, leagues, history)
+// - Simplified rules & demo player pool for Iran Pro League style fantasy
+// - You can customize logos, colors, and data to match your brand.
+
+// ----- Helpers -----
+const CURRENCY = "میلیون"; // نمایش قیمت به صورت فرضی
+const START_BUDGET = 100.0; // بودجه اولیه
+
+const POSITIONS = [
+  { key: "GK", label: "دروازه‌بان" },
+  { key: "DEF", label: "مدافع" },
+  { key: "MID", label: "هافبک" },
+  { key: "FWD", label: "مهاجم" },
+];
+
+const FORMATIONS = [
+  "3-4-3",
+  "3-5-2",
+  "4-4-2",
+  "4-3-3",
+  "4-5-1",
+  "5-3-2",
+  "5-4-1",
+];
+
+const REQUIRED_COUNTS = {
+  GK: 2,
+  DEF: 5,
+  MID: 5,
+  FWD: 3,
+};
+
+const XI_MINMAX = {
+  GK: [1, 1],
+  DEF: [3, 5],
+  MID: [3, 5],
+  FWD: [1, 3],
+};
+
+const TEAMS = [
+  "پرسپولیس",
+  "استقلال",
+  "سپاهان",
+  "تراکتور",
+  "فولاد",
+  "گل‌گهر",
+  "ذوب‌آهن",
+  "آلومینیوم",
+  "ملوان",
+  "نساجی",
+];
+
+const sampleNames = {
+  GK: ["حامد", "محمدرشید", "پیام", "محسن", "رضا", "امیر"],
+  DEF: ["کنعانی", "خلیل‌زاده", "جلالی", "حسینی", "اسدی", "نجفی"],
+  MID: ["ترابی", "قائده‌نیا", "صادقی", "کریمی", "شجاعی", "نورافکن"],
+  FWD: ["طارمی", "خاوری", "رضایی", "قایدی", "حقیقی", "منشا"],
+};
+
+function rand(min, max) {
+  return Math.random() * (max - min) + min;
+}
+
+function generatePlayers() {
+  let id = 1;
+  const all = [];
+  POSITIONS.forEach((pos) => {
+    TEAMS.forEach((team) => {
+      // 2-3 بازیکن از هر پست در هر تیم
+      const count = pos.key === "GK" ? 2 : 3;
+      for (let i = 0; i < count; i++) {
+        const namePool = sampleNames[pos.key];
+        const name = namePool[Math.floor(rand(0, namePool.length))];
+        const suffix = Math.floor(rand(1, 90));
+        const price = parseFloat((rand(4, 12) + (pos.key === "FWD" ? 2 : 0)).toFixed(1));
+        const form = parseFloat(rand(2, 8).toFixed(1));
+        const proj = parseFloat(rand(2, 12).toFixed(1));
+        const selected = parseFloat(rand(1, 40).toFixed(1));
+        const injured = Math.random() < 0.08; // 8%
+        all.push({
+          id: id++,
+          name: `${name} ${suffix}`,
+          team,
+          position: pos.key,
+          price,
+          form,
+          projected: proj,
+          selected,
+          injured,
+        });
+      }
+    });
+  });
+  return all;
+}
+
+const ALL_PLAYERS = generatePlayers();
+
+const LS_KEYS = {
+  squad: "fantasy_ir_squad_v1",
+  xi: "fantasy_ir_starting_xi_v1",
+  captain: "fantasy_ir_captain_v1",
+  vice: "fantasy_ir_vice_v1",
+  chips: "fantasy_ir_chips_v1",
+  leagues: "fantasy_ir_leagues_v1",
+  history: "fantasy_ir_history_v1",
+  formation: "fantasy_ir_formation_v1",
+};
+
+const defaultChips = {
+  wildcard: false,
+  benchBoost: false,
+  tripleCaptain: false,
+  freeHit: false,
+};
+
+function useLocalStorage(key, initialValue) {
+  const [state, setState] = useState(() => {
+    if (typeof window === "undefined") return initialValue;
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : initialValue;
+    } catch {
+      return initialValue;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(state));
+    } catch {}
+  }, [key, state]);
+
+  return [state, setState];
+}
+
+function priceFmt(n) {
+  return `${n.toFixed(1)} ${CURRENCY}`;
+}
+
+function classNames(...xs) {
+  return xs.filter(Boolean).join(" ");
+}
+
+// ----- Core App -----
+export default function FantasyApp() {
+  const [tab, setTab] = useState("builder");
+  const [players, setPlayers] = useState(ALL_PLAYERS);
+  const [filter, setFilter] = useState({ q: "", pos: "ALL", team: "ALL", maxPrice: 16, hideInjured: false });
+
+  // Squad state
+  const [squad, setSquad] = useLocalStorage(LS_KEYS.squad, []); // 15 نفر
+  const [startingXI, setStartingXI] = useLocalStorage(LS_KEYS.xi, []); // 11 نفر (ids)
+  const [captainId, setCaptainId] = useLocalStorage(LS_KEYS.captain, null);
+  const [viceId, setViceId] = useLocalStorage(LS_KEYS.vice, null);
+  const [chips, setChips] = useLocalStorage(LS_KEYS.chips, defaultChips);
+  const [formation, setFormation] = useLocalStorage(LS_KEYS.formation, "3-4-3");
+
+  // Leagues & history
+  const [leagues, setLeagues] = useLocalStorage(LS_KEYS.leagues, []);
+  const [history, setHistory] = useLocalStorage(LS_KEYS.history, []); // [{ gw, points, teamValue }]
+
+  const squadPlayers = useMemo(() => players.filter((p) => squad.includes(p.id)), [players, squad]);
+  const xiPlayers = useMemo(() => players.filter((p) => startingXI.includes(p.id)), [players, startingXI]);
+
+  const budgetUsed = squadPlayers.reduce((sum, p) => sum + p.price, 0);
+  const budgetLeft = START_BUDGET - budgetUsed;
+  const teamValue = budgetUsed; // در MVP = جمع قیمت‌ها
+
+  // Derived counts
+  const counts = useMemo(() => {
+    const c = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+    squadPlayers.forEach((p) => (c[p.position] += 1));
+    return c;
+  }, [squadPlayers]);
+
+  const xiCounts = useMemo(() => {
+    const c = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+    xiPlayers.forEach((p) => (c[p.position] += 1));
+    return c;
+  }, [xiPlayers]);
+
+  // Filtered list
+  const filtered = useMemo(() => {
+    return players
+      .filter((p) => (filter.pos === "ALL" ? true : p.position === filter.pos))
+      .filter((p) => (filter.team === "ALL" ? true : p.team === filter.team))
+      .filter((p) => p.price <= filter.maxPrice)
+      .filter((p) => (filter.hideInjured ? !p.injured : true))
+      .filter((p) => {
+        const q = filter.q.trim();
+        if (!q) return true;
+        return (
+          p.name.includes(q) || p.team.includes(q) || p.position.toLowerCase().includes(q.toLowerCase())
+        );
+      });
+  }, [players, filter]);
+
+  // Formation logic
+  function isFormationValid() {
+    const [dStr, mStr, fStr] = formation.split("-");
+    const need = { GK: 1, DEF: parseInt(dStr), MID: parseInt(mStr), FWD: parseInt(fStr) };
+    // Must match XI counts exactly
+    return (
+      xiCounts.GK === 1 && xiCounts.DEF === need.DEF && xiCounts.MID === need.MID && xiCounts.FWD === need.FWD
+    );
+  }
+
+  function canAddToSquad(p) {
+    if (squad.includes(p.id)) return false;
+    if (squad.length >= 15) return false;
+    if (budgetLeft < p.price) return false;
+    // max 3 per team rule
+    const teamCount = squadPlayers.filter((x) => x.team === p.team).length;
+    if (teamCount >= 3) return false;
+    // positional limits
+    if (counts[p.position] >= REQUIRED_COUNTS[p.position]) return false;
+    return true;
+  }
+
+  function addToSquad(p) {
+    if (!canAddToSquad(p)) return;
+    const ns = [...squad, p.id];
+    setSquad(ns);
+    // if XI missing this position and XI < 11, auto-place
+    if (startingXI.length < 11) {
+      const xi = [...startingXI, p.id];
+      setStartingXI(xi);
+    }
+  }
+
+  function removeFromSquad(pid) {
+    const ns = squad.filter((id) => id !== pid);
+    setSquad(ns);
+    if (startingXI.includes(pid)) setStartingXI(startingXI.filter((id) => id !== pid));
+    if (captainId === pid) setCaptainId(null);
+    if (viceId === pid) setViceId(null);
+  }
+
+  function toggleXI(pid) {
+    if (!squad.includes(pid)) return;
+    const inXI = startingXI.includes(pid);
+    if (inXI) {
+      setStartingXI(startingXI.filter((id) => id !== pid));
+    } else {
+      if (startingXI.length >= 11) return;
+      setStartingXI([...startingXI, pid]);
+    }
+  }
+
+  function randomPointsFor(p) {
+    // Simple demo: combine projected + small randomness
+    const base = p.projected;
+    const jitter = rand(-2, 4);
+    const injuryPenalty = p.injured ? -2 : 0;
+    return Math.max(0, Math.round(base + jitter + injuryPenalty));
+  }
+
+  function playGameweek() {
+    if (startingXI.length !== 11 || !isFormationValid()) {
+      alert("لطفاً ترکیب ۱۱ نفره معتبر مطابق چیدمان انتخابی بسازید.");
+      return;
+    }
+    const gw = history.length + 1;
+    let points = 0;
+    const xi = xiPlayers;
+    xi.forEach((p) => {
+      let pts = randomPointsFor(p);
+      if (captainId === p.id) pts *= chips.tripleCaptain ? 3 : 2;
+      points += pts;
+    });
+    if (chips.benchBoost) {
+      const bench = squadPlayers.filter((p) => !startingXI.includes(p.id));
+      bench.forEach((p) => (points += Math.round(p.projected / 2)));
+    }
+    const rec = { gw, points, teamValue: parseFloat(teamValue.toFixed(1)) };
+    setHistory([...history, rec]);
+    // one-time chips reset
+    if (chips.tripleCaptain) setChips({ ...chips, tripleCaptain: false });
+    if (chips.benchBoost) setChips({ ...chips, benchBoost: false });
+    if (chips.freeHit) setChips({ ...chips, freeHit: false });
+    alert(`امتیاز شما در هفته ${gw}: ${points}`);
+  }
+
+  function resetTeam() {
+    if (!confirm("از ریست تیم مطمئن هستید؟ این کار غیرقابل بازگشت است.")) return;
+    setSquad([]);
+    setStartingXI([]);
+    setCaptainId(null);
+    setViceId(null);
+    setHistory([]);
+    setChips(defaultChips);
+  }
+
+  // Export/Import
+  function exportTeam() {
+    const data = {
+      squad,
+      startingXI,
+      captainId,
+      viceId,
+      chips,
+      formation,
+      leagues,
+      history,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "fantasy-team.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function importTeam(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(reader.result);
+        setSquad(data.squad || []);
+        setStartingXI(data.startingXI || []);
+        setCaptainId(data.captainId || null);
+        setViceId(data.viceId || null);
+        setChips(data.chips || defaultChips);
+        setFormation(data.formation || "3-4-3");
+        setLeagues(data.leagues || []);
+        setHistory(data.history || []);
+      } catch (e) {
+        alert("فایل نامعتبر است.");
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // Leagues (local mock)
+  function createLeague(name) {
+    const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+    setLeagues([...(leagues || []), { id: code, name, members: 1, you: true }]);
+    alert(`لیگ ساخته شد! کد عضویت: ${code}`);
+  }
+  function joinLeague(code) {
+    setLeagues([...(leagues || []), { id: code.toUpperCase(), name: `لیگ ${code.toUpperCase()}`, members: 8, you: true }]);
+  }
+
+  // UI Sections
+  return (
+    <div className="min-h-screen bg-neutral-950 text-neutral-100">
+      {/* Header */}
+      <header className="sticky top-0 z-40 backdrop-blur bg-neutral-950/80 border-b border-neutral-800">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Football className="w-7 h-7" />
+            <h1 className="text-xl font-bold">فانتزی لیگ برتر ایران — MVP</h1>
+          </div>
+          <nav className="flex items-center gap-1 rtl:flex-row-reverse">
+            <TopTab icon={<Layers className="w-4 h-4" />} label="ساخت تیم" value="builder" tab={tab} setTab={setTab} />
+            <TopTab icon={<Trophy className="w-4 h-4" />} label="لیگ‌ها" value="leagues" tab={tab} setTab={setTab} />
+            <TopTab icon={<BarChart3 className="w-4 h-4" />} label="آمار" value="stats" tab={tab} setTab={setTab} />
+            <TopTab icon={<HelpCircle className="w-4 h-4" />} label="قوانین" value="rules" tab={tab} setTab={setTab} />
+          </nav>
+        </div>
+      </header>
+
+      {/* Content */}
+      <main className="max-w-7xl mx-auto p-4 grid grid-cols-1 lg:grid-cols-4 gap-4">
+        {/* Left: Filters / Summary */}
+        <section className="lg:col-span-1 space-y-4">
+          <Card>
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2"><Filter className="w-4 h-4" /><h3 className="font-semibold">فیلتر بازیکنان</h3></div>
+            </div>
+            <div className="space-y-3">
+              <Input label="جستجو" placeholder="نام، تیم یا پست" value={filter.q} onChange={(v) => setFilter({ ...filter, q: v })} />
+              <Select label="پست" value={filter.pos} onChange={(v) => setFilter({ ...filter, pos: v })} options={[{ label: "همه", value: "ALL" }, ...POSITIONS.map(p => ({ label: p.label, value: p.key }))]} />
+              <Select label="تیم" value={filter.team} onChange={(v) => setFilter({ ...filter, team: v })} options={[{ label: "همه تیم‌ها", value: "ALL" }, ...TEAMS.map(t => ({ label: t, value: t }))]} />
+              <div>
+                <label className="text-sm text-neutral-400">حداکثر قیمت: {filter.maxPrice} {CURRENCY}</label>
+                <input type="range" min={4} max={18} step={0.5} value={filter.maxPrice} onChange={(e) => setFilter({ ...filter, maxPrice: parseFloat(e.target.value) })} className="w-full" />
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={filter.hideInjured} onChange={(e) => setFilter({ ...filter, hideInjured: e.target.checked })} />
+                عدم نمایش بازیکنان مصدوم
+              </label>
+            </div>
+          </Card>
+
+          <Card>
+            <div className="flex items-center gap-2 mb-2"><Wallet className="w-4 h-4" /><h3 className="font-semibold">خلاصه تیم</h3></div>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <div className="p-2 rounded bg-neutral-900/60 border border-neutral-800">بودجه باقیمانده: <b>{priceFmt(Math.max(0, budgetLeft))}</b></div>
+              <div className="p-2 rounded bg-neutral-900/60 border border-neutral-800">ارزش تیم: <b>{priceFmt(teamValue)}</b></div>
+              <div className="p-2 rounded bg-neutral-900/60 border border-neutral-800">تعداد بازیکنان: <b>{squad.length}/15</b></div>
+              <div className="p-2 rounded bg-neutral-900/60 border border-neutral-800">ترکیب: <b>{formation}</b></div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={exportTeam} className="btn-subtle"><Save className="w-4 h-4" /> خروجی تیم</button>
+              <label className="btn-subtle cursor-pointer"><Upload className="w-4 h-4" /> ورودی تیم
+                <input type="file" accept="application/json" className="hidden" onChange={(e) => e.target.files?.[0] && importTeam(e.target.files[0])} />
+              </label>
+              <button onClick={resetTeam} className="btn-danger"><Trash2 className="w-4 h-4" /> ریست</button>
+            </div>
+          </Card>
+
+          <Card>
+            <div className="flex items-center gap-2 mb-2"><Coins className="w-4 h-4" /><h3 className="font-semibold">چیپ‌ها</h3></div>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <ChipToggle label="وایلدکارت" value={chips.wildcard} onChange={(v) => setChips({ ...chips, wildcard: v })} />
+              <ChipToggle label="بنچ‌بوست" value={chips.benchBoost} onChange={(v) => setChips({ ...chips, benchBoost: v })} />
+              <ChipToggle label="تریپل‌کاپیتان" value={chips.tripleCaptain} onChange={(v) => setChips({ ...chips, tripleCaptain: v })} />
+              <ChipToggle label="فری‌هیت" value={chips.freeHit} onChange={(v) => setChips({ ...chips, freeHit: v })} />
+            </div>
+            <p className="text-xs text-neutral-400 mt-2">در این نسخهٔ آزمایشی، چیپ‌ها ساده‌سازی شده‌اند و اثرات اصلی را اعمال می‌کنند.</p>
+          </Card>
+        </section>
+
+        {/* Right: Main */}
+        <section className="lg:col-span-3 space-y-4">
+          <AnimatePresence mode="wait">
+            {tab === "builder" && (
+              <motion.div key="builder" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+                <SquadBuilder
+                  players={filtered}
+                  fullPlayers={players}
+                  squad={squad}
+                  startingXI={startingXI}
+                  setSquad={setSquad}
+                  setStartingXI={setStartingXI}
+                  canAddToSquad={canAddToSquad}
+                  addToSquad={addToSquad}
+                  removeFromSquad={removeFromSquad}
+                  toggleXI={toggleXI}
+                  formation={formation}
+                  setFormation={setFormation}
+                  isFormationValid={isFormationValid}
+                  xiPlayers={xiPlayers}
+                  squadPlayers={squadPlayers}
+                  captainId={captainId}
+                  viceId={viceId}
+                  setCaptainId={setCaptainId}
+                  setViceId={setViceId}
+                  playGameweek={playGameweek}
+                />
+              </motion.div>
+            )}
+            {tab === "leagues" && (
+              <motion.div key="leagues" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+                <Leagues leagues={leagues} createLeague={createLeague} joinLeague={joinLeague} history={history} />
+              </motion.div>
+            )}
+            {tab === "stats" && (
+              <motion.div key="stats" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+                <Stats history={history} />
+              </motion.div>
+            )}
+            {tab === "rules" && (
+              <motion.div key="rules" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+                <Rules />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </section>
+      </main>
+
+      <footer className="max-w-7xl mx-auto p-6 text-xs text-neutral-500">
+        ساخته‌شده به‌عنوان نسخهٔ نمایشی. می‌توانید رنگ‌ها، فونت‌ها و داده‌ها را به‌دلخواه سفارشی کنید.
+      </footer>
+    </div>
+  );
+}
+
+// ----- Components -----
+function TopTab({ icon, label, value, tab, setTab }) {
+  const active = tab === value;
+  return (
+    <button
+      onClick={() => setTab(value)}
+      className={classNames(
+        "px-3 py-2 rounded-lg text-sm flex items-center gap-2",
+        active ? "bg-neutral-800 text-white" : "text-neutral-300 hover:bg-neutral-800/60"
+      )}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+function Card({ children }) {
+  return (
+    <div className="p-4 rounded-2xl bg-neutral-900/60 border border-neutral-800 shadow-sm">
+      {children}
+    </div>
+  );
+}
+
+function Input({ label, value, onChange, placeholder }) {
+  return (
+    <div className="space-y-1">
+      <label className="text-sm text-neutral-400">{label}</label>
+      <input
+        className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 outline-none focus:border-neutral-600"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
+function Select({ label, value, onChange, options }) {
+  return (
+    <div className="space-y-1">
+      <label className="text-sm text-neutral-400">{label}</label>
+      <select
+        className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 outline-none focus:border-neutral-600"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {options.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function ChipToggle({ label, value, onChange }) {
+  return (
+    <button
+      onClick={() => onChange(!value)}
+      className={classNames(
+        "flex items-center justify-between gap-2 px-3 py-2 rounded-xl border",
+        value ? "border-emerald-500/60 bg-emerald-500/10" : "border-neutral-800 bg-neutral-900/40"
+      )}
+    >
+      <span className="text-sm">{label}</span>
+      {value ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <XCircle className="w-4 h-4 text-neutral-500" />}
+    </button>
+  );
+}
+
+function Pill({ children, className }) {
+  return (
+    <span className={classNames("px-2 py-1 rounded-full text-[10px] border", className)}>{children}</span>
+  );
+}
+
+function PositionPill({ pos }) {
+  const map = { GK: "دروازه‌بان", DEF: "مدافع", MID: "هافبک", FWD: "مهاجم" };
+  return (
+    <Pill className="border-neutral-700 bg-neutral-900/50 text-neutral-300">{map[pos] || pos}</Pill>
+  );
+}
+
+function SquadBuilder({
+  players,
+  fullPlayers,
+  squad,
+  startingXI,
+  setSquad,
+  setStartingXI,
+  canAddToSquad,
+  addToSquad,
+  removeFromSquad,
+  toggleXI,
+  formation,
+  setFormation,
+  isFormationValid,
+  xiPlayers,
+  squadPlayers,
+  captainId,
+  viceId,
+  setCaptainId,
+  setViceId,
+  playGameweek,
+}) {
+  const [q, setQ] = useState("");
+  useEffect(() => setQ(""), [players]);
+
+  const [showOnlyAvailable, setShowOnlyAvailable] = useState(false);
+
+  const remainingByPos = useMemo(() => {
+    const rem = { GK: REQUIRED_COUNTS.GK, DEF: REQUIRED_COUNTS.DEF, MID: REQUIRED_COUNTS.MID, FWD: REQUIRED_COUNTS.FWD };
+    fullPlayers
+      .filter((p) => squad.includes(p.id))
+      .forEach((p) => (rem[p.position] -= 1));
+    return rem;
+  }, [squad, fullPlayers]);
+
+  const bench = squadPlayers.filter((p) => !startingXI.includes(p.id));
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <label className="text-sm text-neutral-400">چیدمان</label>
+              <select
+                className="px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800"
+                value={formation}
+                onChange={(e) => setFormation(e.target.value)}
+              >
+                {FORMATIONS.map((f) => (
+                  <option key={f} value={f}>{f}</option>
+                ))}
+              </select>
+              {isFormationValid() ? (
+                <span className="text-xs text-emerald-400">✅ معتبر</span>
+              ) : (
+                <span className="text-xs text-amber-400">⚠️ ترکیب ۱۱ نفره با چیدمان هماهنگ نیست</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button onClick={playGameweek} className="btn-primary"><Trophy className="w-4 h-4" /> شبیه‌سازی هفته</button>
+            </div>
+            <div className="flex-1" />
+            <div className="flex items-center gap-2 text-xs text-neutral-400">
+              <span>باقی‌مانده هر پست:</span>
+              {POSITIONS.map((p) => (
+                <span key={p.key} className="px-2 py-1 rounded bg-neutral-900/60 border border-neutral-800">
+                  {p.label}: {Math.max(0, remainingByPos[p.key])}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* XI Grid */}
+          <div className="mt-2 grid grid-cols-12 gap-2 p-3 rounded-2xl bg-gradient-to-b from-emerald-900/10 to-neutral-900 border border-neutral-800">
+            <XIGrid formation={formation} players={xiPlayers} onToggle={toggleXI} captainId={captainId} viceId={viceId} setCaptainId={setCaptainId} setViceId={setViceId} />
+          </div>
+
+          {/* Bench */}
+          <div>
+            <h4 className="text-sm text-neutral-400 mb-2">نیمکت ({bench.length})</h4>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              {bench.map((p) => (
+                <PlayerCard key={p.id} p={p} actions={
+                  <div className="flex gap-2">
+                    <button className="btn-subtle" onClick={() => toggleXI(p.id)}>افزودن به ۱۱ نفره</button>
+                    <button className="btn-danger" onClick={() => removeFromSquad(p.id)}><Trash2 className="w-4 h-4" /></button>
+                  </div>
+                } />
+              ))}
+              {bench.length === 0 && <p className="text-xs text-neutral-500">بازیکنی روی نیمکت نیست.</p>}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2"><Users className="w-4 h-4" /><h3 className="font-semibold">فهرست بازیکنان</h3></div>
+          <label className="text-xs flex items-center gap-1 text-neutral-400">
+            <input type="checkbox" checked={showOnlyAvailable} onChange={(e) => setShowOnlyAvailable(e.target.checked)} />
+            فقط قابل‌خرید (بودجه/محدودیت‌ها)
+          </label>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+          {players
+            .filter((p) => (showOnlyAvailable ? canAddToSquad(p) : true))
+            .map((p) => (
+              <PlayerCard
+                key={p.id}
+                p={p}
+                inSquad={squad.includes(p.id)}
+                actions={
+                  squad.includes(p.id) ? (
+                    <div className="flex gap-2">
+                      <button className="btn-subtle" onClick={() => toggleXI(p.id)}>{startingXI.includes(p.id) ? "خارج از ۱۱" : "افزودن به ۱۱"}</button>
+                      <button className="btn-danger" onClick={() => removeFromSquad(p.id)}><Trash2 className="w-4 h-4" /></button>
+                    </div>
+                  ) : (
+                    <button disabled={!canAddToSquad(p)} className="btn-primary disabled:opacity-40" onClick={() => addToSquad(p)}>
+                      <Plus className="w-4 h-4" /> افزودن
+                    </button>
+                  )
+                }
+              />
+            ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function XIGrid({ formation, players, onToggle, captainId, viceId, setCaptainId, setViceId }) {
+  // Split players by position for layout rows
+  const byPos = {
+    GK: players.filter((p) => p.position === "GK"),
+    DEF: players.filter((p) => p.position === "DEF"),
+    MID: players.filter((p) => p.position === "MID"),
+    FWD: players.filter((p) => p.position === "FWD"),
+  };
+
+  const [d, m, f] = formation.split("-").map((x) => parseInt(x));
+
+  function Row({ posKey, max }) {
+    const rowPlayers = byPos[posKey].slice(0, max);
+    return (
+      <div className="col-span-12 grid grid-cols-12 gap-2 items-stretch">
+        {Array.from({ length: max }).map((_, idx) => {
+          const p = rowPlayers[idx];
+          return (
+            <div key={idx} className="col-span-12 sm:col-span-6 md:col-span-3 xl:col-span-2">
+              {p ? (
+                <div className="relative p-3 rounded-xl bg-neutral-950/70 border border-neutral-800">
+                  <div className="absolute left-2 top-2 flex items-center gap-1">
+                    <PositionPill pos={p.position} />
+                    {p.injured && <Pill className="border-amber-500/40 bg-amber-500/10 text-amber-300">مصدوم</Pill>}
+                  </div>
+                  <div className="text-center space-y-2">
+                    <div className="text-sm font-semibold">{p.name}</div>
+                    <div className="text-xs text-neutral-400">{p.team}</div>
+                    <div className="text-xs">قیمت: {priceFmt(p.price)}</div>
+                    <div className="flex justify-center gap-2 mt-2">
+                      <button className="btn-subtle" onClick={() => onToggle(p.id)}>خارج کردن</button>
+                      <CaptainMenu pid={p.id} captainId={captainId} viceId={viceId} setCaptainId={setCaptainId} setViceId={setViceId} />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl border border-dashed border-neutral-800 text-neutral-500 h-full flex items-center justify-center text-sm">
+                  جای خالی
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <Row posKey="GK" max={1} />
+      <Row posKey="DEF" max={d} />
+      <Row posKey="MID" max={m} />
+      <Row posKey="FWD" max={f} />
+    </div>
+  );
+}
+
+function CaptainMenu({ pid, captainId, viceId, setCaptainId, setViceId }) {
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        className={classNames("px-2 py-1 rounded-lg text-xs border", captainId === pid ? "bg-emerald-500/20 border-emerald-500/50" : "border-neutral-700")}
+        onClick={() => setCaptainId(pid)}
+      >
+        کاپیتان {captainId === pid && "✓"}
+      </button>
+      <button
+        className={classNames("px-2 py-1 rounded-lg text-xs border", viceId === pid ? "bg-sky-500/20 border-sky-500/50" : "border-neutral-700")}
+        onClick={() => setViceId(pid)}
+      >
+        نائب‌کاپیتان {viceId === pid && "✓"}
+      </button>
+    </div>
+  );
+}
+
+function PlayerCard({ p, actions, inSquad }) {
+  return (
+    <div className="p-3 rounded-xl bg-neutral-950/70 border border-neutral-800 hover:border-neutral-700 transition">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="font-semibold text-sm">{p.name}</div>
+          <div className="text-xs text-neutral-400">{p.team} • <span className="font-mono">{p.position}</span></div>
+        </div>
+        <PositionPill pos={p.position} />
+      </div>
+      <div className="grid grid-cols-4 gap-2 text-xs mt-3">
+        <Stat label="قیمت" value={priceFmt(p.price)} />
+        <Stat label="فرم" value={p.form} />
+        <Stat label="پیش‌بینی" value={p.projected} />
+        <Stat label="انتخاب" value={`${p.selected}%`} />
+      </div>
+      {p.injured && (
+        <div className="mt-2 text-[11px] text-amber-300">⚠️ این بازیکن مصدوم گزارش شده است.</div>
+      )}
+      <div className="mt-3 flex items-center gap-2">
+        {actions}
+        {inSquad && <span className="text-[10px] text-neutral-500">در تیم شما</span>}
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value }) {
+  return (
+    <div className="p-2 rounded-lg bg-neutral-900/60 border border-neutral-800 text-center">
+      <div className="text-[10px] text-neutral-400 mb-1">{label}</div>
+      <div className="text-sm font-semibold">{value}</div>
+    </div>
+  );
+}
+
+function Leagues({ leagues, createLeague, joinLeague, history }) {
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const totalPoints = history.reduce((s, r) => s + (r.points || 0), 0);
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <Card>
+        <h3 className="font-semibold mb-3">ساخت لیگ خصوصی</h3>
+        <Input label="نام لیگ" value={name} onChange={setName} placeholder="مثلاً: رفقای محل" />
+        <button className="btn-primary mt-3" onClick={() => name && createLeague(name)}><UserPlus className="w-4 h-4" /> ساخت لیگ</button>
+      </Card>
+
+      <Card>
+        <h3 className="font-semibold mb-3">عضویت در لیگ</h3>
+        <Input label="کد لیگ" value={code} onChange={setCode} placeholder="ABC123" />
+        <button className="btn-primary mt-3" onClick={() => code && joinLeague(code)}><LogIn className="w-4 h-4" /> عضویت</button>
+      </Card>
+
+      <Card>
+        <h3 className="font-semibold mb-3">لیگ‌های شما</h3>
+        <div className="space-y-2">
+          {(leagues || []).length === 0 && <p className="text-sm text-neutral-400">در هیچ لیگی عضو نیستید.</p>}
+          {(leagues || []).map((lg) => (
+            <div key={lg.id} className="p-3 rounded-xl bg-neutral-950/60 border border-neutral-800 flex items-center justify-between">
+              <div>
+                <div className="text-sm font-semibold">{lg.name}</div>
+                <div className="text-xs text-neutral-400">کد: {lg.id} • اعضا: {lg.members}</div>
+              </div>
+              <div className="text-xs">امتیاز شما: <b>{totalPoints}</b></div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <div className="xl:col-span-3">
+        <Card>
+          <h3 className="font-semibold mb-3">جدول نمونه (دمو)</h3>
+          <DemoTable totalPoints={totalPoints} />
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function DemoTable({ totalPoints }) {
+  const others = [
+    { name: "Team A", pts: 312 },
+    { name: "Team B", pts: 299 },
+    { name: "Team C", pts: 287 },
+  ];
+  const you = { name: "شما", pts: totalPoints };
+  const rows = [you, ...others].sort((a, b) => b.pts - a.pts).map((r, i) => ({ rank: i + 1, ...r }));
+  return (
+    <div className="overflow-auto">
+      <table className="w-full text-left text-sm border-collapse">
+        <thead>
+          <tr className="text-neutral-400">
+            <th className="border-b border-neutral-800 py-2">رتبه</th>
+            <th className="border-b border-neutral-800 py-2">تیم</th>
+            <th className="border-b border-neutral-800 py-2">امتیاز</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.rank} className="odd:bg-neutral-900/40">
+              <td className="py-2 border-b border-neutral-900 w-16">{r.rank}</td>
+              <td className="py-2 border-b border-neutral-900">{r.name}</td>
+              <td className="py-2 border-b border-neutral-900">{r.pts}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Stats({ history }) {
+  const data = history.map((h) => ({ name: `GW${h.gw}`, ارزش: h.teamValue, امتیاز: h.points }));
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <Card>
+        <h3 className="font-semibold mb-3">ارزش تیم در گذر هفته‌ها</h3>
+        <div className="h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="name" />
+              <YAxis />
+              <Tooltip />
+              <Line type="monotone" dataKey="ارزش" strokeWidth={2} dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+      <Card>
+        <h3 className="font-semibold mb-3">امتیازهای هر هفته</h3>
+        <div className="h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="name" />
+              <YAxis />
+              <Tooltip />
+              <Line type="monotone" dataKey="امتیاز" strokeWidth={2} dot={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function Rules() {
+  return (
+    <Card>
+      <h3 className="font-semibold mb-3">قوانین و راهنما (نسخهٔ ساده)</h3>
+      <ul className="list-disc pr-6 space-y-1 text-sm text-neutral-300">
+        <li>بودجه اولیه: {START_BUDGET} {CURRENCY}</li>
+        <li>تیم شما ۱۵ بازیکن دارد: ۲ دروازه‌بان، ۵ مدافع، ۵ هافبک و ۳ مهاجم.</li>
+        <li>حداکثر ۳ بازیکن از هر تیم می‌توانید داشته باشید.</li>
+        <li>برای ۱۱ نفره، چیدمان‌های مجاز مانند 3-4-3، 4-4-2 و ... هستند. دقیقاً باید با چیدمان انتخابی تطابق داشته باشد.</li>
+        <li>کاپیتان امتیازش دو برابر (یا با چیپ تریپل‌کاپیتان سه برابر) محاسبه می‌شود.</li>
+        <li>چیپ‌ها (وایلدکارت، بنچ‌بوست، تریپل‌کاپیتان، فری‌هیت) در این نسخه ساده‌سازی شده‌اند.</li>
+        <li>امتیازها در حالت دمو بر اساس «پیش‌بینی» هر بازیکن + کمی نوسان تصادفی محاسبه می‌شود.</li>
+      </ul>
+      <p className="text-xs text-neutral-400 mt-3">برای نسخهٔ تولیدی، باید به داده‌های واقعی مسابقات، احراز هویت کاربر، پرداخت‌ها و سرور بک‌اند متصل شود.</p>
+    </Card>
+  );
+}
+
+// ----- Global Styles (utility buttons) -----
+const styles = `
+.btn-primary{display:inline-flex;align-items:center;gap:.5rem;background:#22c55e;padding:.5rem .75rem;border-radius:.75rem;color:#0a0a0a;font-weight:600}
+.btn-primary:hover{filter:brightness(1.05)}
+.btn-subtle{display:inline-flex;align-items:center;gap:.5rem;background:rgba(255,255,255,.04);padding:.5rem .75rem;border-radius:.75rem;border:1px solid #262626}
+.btn-danger{display:inline-flex;align-items:center;gap:.5rem;background:rgba(244,63,94,.15);padding:.5rem .75rem;border-radius:.75rem;border:1px solid rgba(244,63,94,.35)}
+`;
+
+if (typeof document !== "undefined") {
+  const id = "fantasy-inline-styles";
+  if (!document.getElementById(id)) {
+    const tag = document.createElement("style");
+    tag.id = id;
+    tag.innerHTML = styles;
+    document.head.appendChild(tag);
+  }
+}
+
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
